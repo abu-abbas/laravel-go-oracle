@@ -1,0 +1,24 @@
+# Judul PR jadi pesan commit saat squash merge, dan masuk ke catatan rilis.
+# Wajib format Conventional Commits, mis. "feat(oracle): koneksi go-ora".
+name: PR
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Judul PR mengikuti Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\((oracle|db|ci|docs|deps|upstream)\))?!?: .+'
+          if ! printf '%s' "$TITLE" | grep -qE "$pattern"; then
+            echo "::error::Judul PR \"$TITLE\" harus format Conventional Commits, mis. 'feat(oracle): koneksi go-ora' atau 'ci: tag otomatis'"
+            exit 1
+          fi

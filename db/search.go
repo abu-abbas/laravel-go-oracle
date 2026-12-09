@@ -120,6 +120,10 @@ func (d Dialect) search(search FullText, relevance bool) (string, error) {
 		return "match (" + quoteAll(d, search.Columns) + ") against (?" + mode + ")", nil
 	}
 
+	if d == Oracle {
+		return "", oracleUnsupported("full-text search")
+	}
+
 	return "", errors.New("db: full-text search runs on PostgreSQL, MySQL, and MariaDB, not SQLite")
 }
 

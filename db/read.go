@@ -39,6 +39,9 @@ func (q *Query) compileSelect(conn *DB) (string, []any, error) {
 	if q.limitPer != "" && (q.hasLimit || q.offset > 0) {
 		return q.compileLimitPer(conn)
 	}
+	if d == Oracle && q.lock != "" && q.lock != "update" {
+		return "", nil, oracleUnsupported("a shared lock, which Oracle doesn't have: lock the rows for update")
+	}
 
 	var sb strings.Builder
 	sb.Grow(128)
@@ -497,6 +500,21 @@ func writeConditions(sb *strings.Builder, args []any, conn *DB, conditions []con
 
 func (q *Query) writeLimit(sb *strings.Builder, d Dialect) {
 	var numBuf [20]byte
+	if d == Oracle {
+		// Oracle has no limit clause: from 12c it skips with offset and
+		// takes with fetch, in that order.
+		if q.offset > 0 {
+			sb.WriteString(" offset ")
+			sb.Write(strconv.AppendInt(numBuf[:0], int64(q.offset), 10))
+			sb.WriteString(" rows")
+		}
+		if q.hasLimit {
+			sb.WriteString(" fetch next ")
+			sb.Write(strconv.AppendInt(numBuf[:0], int64(q.limit), 10))
+			sb.WriteString(" rows only")
+		}
+		return
+	}
 	switch {
 	case q.hasLimit && q.offset > 0:
 		sb.WriteString(" limit ")

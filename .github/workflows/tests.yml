@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [0.x]
+    branches: [main, '[0-9]*.x']
   pull_request:
 
 permissions:
@@ -33,12 +33,22 @@ jobs:
       elasticmq:
         image: softwaremill/elasticmq-native:1.7.1
         ports: ["9324:9324"]
+      # Oracle Database Free 23ai, for the Oracle driver's tests in db/oracle.
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: password
+          APP_USER: laravel
+          APP_USER_PASSWORD: password
+        ports: ["1521:1521"]
+        options: --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
     env:
       LARAVEL_TEST_POSTGRES_URL: postgres://postgres:password@127.0.0.1:5432/laravel
       LARAVEL_TEST_MYSQL_URL: mysql://root:password@127.0.0.1:3306/laravel
       LARAVEL_TEST_S3_URL: http://minio:password@127.0.0.1:9000/laravel
       LARAVEL_TEST_REDIS_URL: redis://127.0.0.1:6379
       LARAVEL_TEST_SQS_URL: http://127.0.0.1:9324
+      LARAVEL_TEST_ORACLE_URL: oracle://laravel:password@127.0.0.1:1521/FREEPDB1
     steps:
       # MinIO needs a command, which a service container can't take. Docker
       # Hub no longer has MinIO's own image, so this is pgsty's build of it.

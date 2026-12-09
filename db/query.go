@@ -837,6 +837,10 @@ func (q *Query) distinctFrom(column string, value any, negated bool) *Query {
 
 		var sql string
 		switch {
+		case d == Oracle && negated:
+			sql = "decode(" + left + ", " + operand.SQL + ", 1, 0) = 1"
+		case d == Oracle:
+			sql = "decode(" + left + ", " + operand.SQL + ", 1, 0) = 0"
 		case d == Postgres && negated:
 			sql = left + " is not distinct from " + operand.SQL
 		case d == Postgres:
@@ -898,6 +902,10 @@ func (q *Query) like(boolean, column, pattern string, caseSensitive, negated boo
 		}
 
 		switch {
+		case d == Oracle && caseSensitive:
+			return Expr{SQL: left + not + " like ?", Args: []any{pattern}}, nil
+		case d == Oracle:
+			return Expr{SQL: "lower(" + left + ")" + not + " like lower(?)", Args: []any{pattern}}, nil
 		case d == Postgres && caseSensitive:
 			return Expr{SQL: left + "::text" + not + " like ?", Args: []any{pattern}}, nil
 		case d == Postgres:
@@ -1045,6 +1053,9 @@ func (q *Query) wherePart(p part, column, operator string, value any) *Query {
 
 	return q.add("and", func(conn *DB) (Expr, error) {
 		d := conn.dialect
+		if d == Oracle {
+			return Expr{}, oracleUnsupported("WhereDate, WhereTime, WhereYear, WhereMonth, and WhereDay")
+		}
 		sql, err := d.column(column)
 		if err != nil {
 			return Expr{}, err
@@ -1323,8 +1334,11 @@ func (q *Query) InOrderOf(column string, values ...any) *Query {
 // function.
 func (q *Query) InRandomOrder() *Query {
 	return q.order(order{sql: func(conn *DB) (Expr, error) {
-		if conn.dialect == MySQL || conn.dialect == MariaDB {
+		switch conn.dialect {
+		case MySQL, MariaDB:
 			return Expr{SQL: "rand()"}, nil
+		case Oracle:
+			return Expr{SQL: "dbms_random.value"}, nil
 		}
 		return Expr{SQL: "random()"}, nil
 	}})
