@@ -64,6 +64,12 @@ const (
 	MariaDB
 	// SQLite is the SQLite dialect.
 	SQLite
+	// Oracle is the Oracle Database dialect, from 19c on. The query builder
+	// quotes identifiers in uppercase, as Oracle stores unquoted names, and
+	// numbers placeholders :1, :2. Schema building, writes through the query
+	// builder, JSON, vector, and full-text search aren't supported yet and
+	// return [ErrOracleUnsupported].
+	Oracle
 )
 
 // String returns the lowercase name of the dialect, such as "postgres" or
@@ -78,6 +84,8 @@ func (d Dialect) String() string {
 		return "mariadb"
 	case SQLite:
 		return "sqlite"
+	case Oracle:
+		return "oracle"
 	}
 
 	return fmt.Sprintf("Dialect(%d)", int(d))

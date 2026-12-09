@@ -1,21 +1,38 @@
 package db
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
 
+// ErrOracleUnsupported is the error, wrapped with what was asked, that a
+// query or schema change returns on Oracle when this driver doesn't compile
+// it for Oracle yet, rather than sending another database's SQL.
+var ErrOracleUnsupported = errors.New("db: Oracle isn't supported here yet")
+
+// oracleUnsupported returns ErrOracleUnsupported for feature.
+func oracleUnsupported(feature string) error {
+	return fmt.Errorf("%w: %s", ErrOracleUnsupported, feature)
+}
+
 // rebind rewrites ? placeholders for the dialect: PostgreSQL numbers them
-// $1, $2, and so on. On every dialect, ?? is a literal question mark, such
+// $1, $2, and so on, and Oracle :1, :2. On every dialect, ?? is a literal question mark, such
 // as PostgreSQL's jsonb ? operator. Question marks inside quotes are left
 // alone.
 func (d *DB) rebind(query string) string {
-	if d.dialect != Postgres {
+	numbered := d.dialect == Postgres || d.dialect == Oracle
+	if !numbered {
 		if !strings.Contains(query, "??") {
 			return query
 		}
 	} else if !strings.Contains(query, "?") {
 		return query
+	}
+	sigil := byte('$')
+	if d.dialect == Oracle {
+		sigil = ':'
 	}
 
 	var out strings.Builder
@@ -36,9 +53,9 @@ func (d *DB) rebind(query string) string {
 			out.WriteByte('?')
 			i++
 			continue
-		case c == '?' && d.dialect == Postgres:
+		case c == '?' && numbered:
 			n++
-			out.WriteByte('$')
+			out.WriteByte(sigil)
 			out.Write(strconv.AppendInt(numBuf[:0], int64(n), 10))
 			continue
 		}
@@ -49,8 +66,9 @@ func (d *DB) rebind(query string) string {
 }
 
 // Quote quotes a SQL identifier for the dialect, turning "posts.user_id" into
-// "posts"."user_id" on PostgreSQL and SQLite and `posts`.`user_id` on MySQL
-// and MariaDB. Wildcards (*) remain unquoted, and aliases such as "users as u"
+// "posts"."user_id" on PostgreSQL and SQLite, `posts`.`user_id` on MySQL
+// and MariaDB, and "POSTS"."USER_ID" on Oracle, which stores unquoted names
+// in uppercase and writes an alias after a space, as in "USERS" "U". Wildcards (*) remain unquoted, and aliases such as "users as u"
 // are quoted on both sides.
 func (d Dialect) Quote(identifier string) string {
 	var sb strings.Builder
@@ -63,7 +81,13 @@ func (d Dialect) Quote(identifier string) string {
 func (d Dialect) writeQuoted(sb *strings.Builder, identifier string) {
 	if name, alias, ok := cutAlias(identifier); ok {
 		d.writeQuoted(sb, name)
-		sb.WriteString(" as ")
+		// Oracle takes as before a column's alias but not a table's, and
+		// a space before either.
+		if d == Oracle {
+			sb.WriteByte(' ')
+		} else {
+			sb.WriteString(" as ")
+		}
 		d.writeQuotedPart(sb, alias)
 		return
 	}
@@ -90,6 +114,9 @@ func (d Dialect) writeQuotedPart(sb *strings.Builder, part string) {
 	if d == MySQL || d == MariaDB {
 		q = '`'
 	}
+	if d == Oracle {
+		part = strings.ToUpper(part)
+	}
 	sb.WriteByte(q)
 	if strings.IndexByte(part, q) < 0 {
 		sb.WriteString(part)
@@ -114,6 +141,9 @@ func (d Dialect) quotePart(part string) string {
 			return "`" + part + "`"
 		}
 		return "`" + strings.ReplaceAll(part, "`", "``") + "`"
+	}
+	if d == Oracle {
+		part = strings.ToUpper(part)
 	}
 	if strings.IndexByte(part, '"') < 0 {
 		return `"` + part + `"`

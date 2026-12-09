@@ -65,6 +65,9 @@ func (d Dialect) column(name string) (string, error) {
 		sql, err := d.column(name)
 		return sql + " as " + d.quotePart(alias), err
 	}
+	if d == Oracle {
+		return "", oracleUnsupported("JSON paths such as " + name)
+	}
 
 	path, err := parseColumn(name)
 
@@ -168,6 +171,9 @@ func (d Dialect) compared(column string, values ...any) (string, func(any) any, 
 	if !strings.Contains(column, "->") {
 		return d.Quote(column), same, nil
 	}
+	if d == Oracle {
+		return "", nil, oracleUnsupported("JSON paths such as " + column)
+	}
 	path, err := parseColumn(column)
 	if err != nil {
 		return "", nil, err
@@ -245,6 +251,9 @@ func (q *Query) jsonContains(column string, value any, negated bool) *Query {
 	}
 
 	return q.add("and", func(conn *DB) (Expr, error) {
+		if conn.dialect == Oracle {
+			return Expr{}, oracleUnsupported("WhereJSONContains")
+		}
 		d := conn.dialect
 		switch d {
 		case Postgres:
@@ -325,6 +334,9 @@ func (q *Query) jsonContainsKey(column string, negated bool) *Query {
 	}
 
 	return q.add("and", func(conn *DB) (Expr, error) {
+		if conn.dialect == Oracle {
+			return Expr{}, oracleUnsupported("WhereJSONContainsKey")
+		}
 		d := conn.dialect
 		switch d {
 		case Postgres:
@@ -357,6 +369,9 @@ func (q *Query) WhereJSONLength(column, operator string, length int) *Query {
 	}
 
 	return q.add("and", func(conn *DB) (Expr, error) {
+		if conn.dialect == Oracle {
+			return Expr{}, oracleUnsupported("WhereJSONLength")
+		}
 		d := conn.dialect
 		function := "json_length"
 		switch d {

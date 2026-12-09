@@ -224,7 +224,7 @@ func (q *Query) insert(ctx context.Context, verb, suffix string, rows []Values) 
 }
 
 func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, error) {
-	if err := q.writable(); err != nil {
+	if err := q.writable(conn); err != nil {
 		return "", nil, err
 	}
 	rows = resolveRows(rows)
@@ -298,7 +298,7 @@ func (q *Query) into(d Dialect) string {
 //	n, err := db.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
 func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query) (int64, error) {
 	conn := q.conn(ctx)
-	if err := q.writable(); err != nil {
+	if err := q.writable(conn); err != nil {
 		return 0, err
 	}
 	sql, args, err := query.compileSelect(conn)
@@ -456,7 +456,7 @@ func (q *Query) Delete(ctx context.Context) (int64, error) {
 // sequence.
 func (q *Query) Truncate(ctx context.Context) error {
 	conn := q.conn(ctx)
-	err := q.writable()
+	err := q.writable(conn)
 	if err != nil {
 		return err
 	}
@@ -481,7 +481,7 @@ func (q *Query) Truncate(ctx context.Context) error {
 // writeSQL returns an update or delete statement with the query's
 // conditions.
 func (q *Query) writeSQL(conn *DB, statement string, args []any) (string, []any, error) {
-	switch err := q.writable(); {
+	switch err := q.writable(conn); {
 	case err != nil:
 		return "", nil, err
 	case len(q.joins) > 0 || len(q.groups) > 0 || len(q.havings) > 0 || len(q.orders) > 0 || q.hasLimit || q.offset > 0:
@@ -511,9 +511,12 @@ func affected(ctx context.Context, conn *DB, statement string, args []any) (int6
 }
 
 // writable returns why the query can't write rows, or nil.
-func (q *Query) writable() error {
+func (q *Query) writable(conn *DB) error {
 	if q.err != nil {
 		return q.err
+	}
+	if conn.dialect == Oracle {
+		return oracleUnsupported("inserts, updates, and deletes through the query builder; run them with Exec")
 	}
 	if q.from != nil {
 		return fmt.Errorf("db: the query reads the subquery %s, so it can't insert, update, or delete rows", q.table)

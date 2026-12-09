@@ -27,7 +27,13 @@ type SchemaBuilder struct {
 // Schema returns a [SchemaBuilder] bound to d's writer, or to the transaction
 // d represents. For context-based migrations, use package schema instead.
 func (d *DB) Schema() *SchemaBuilder {
-	return &SchemaBuilder{db: d.Writer()}
+	writer := d.Writer()
+	if writer.dialect == Oracle && writer.err == nil {
+		err := oracleUnsupported("the schema builder")
+		writer = writer.with(func(c *database) { c.err = err })
+	}
+
+	return &SchemaBuilder{db: writer}
 }
 
 // Create creates a new table using the columns, indexes, and foreign keys added
