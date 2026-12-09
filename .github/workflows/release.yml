@@ -1,0 +1,63 @@
+# Tag dan GitHub Release otomatis untuk driver Oracle. Setiap kali workflow
+# Tests lulus untuk push ke main atau ke branch versi (0.3.x, 0.4.x, ...),
+# commit itu diberi tag v<versi Laravel Go>-oracle.<N>, mis. v0.3.0-oracle.1,
+# lalu rilisnya terbit dengan catatan perubahan sejak tag sebelumnya.
+# Commit yang sudah bertag dilewati, jadi run ulang tidak membuat tag ganda.
+# Bisa juga dijalankan manual lewat Run workflow pada main atau branch versi.
+#
+# Proyek Laravel Go memakai tag ini lewat replace di go.mod:
+#   replace go.laravel.com => github.com/abu-abbas/laravel-go-oracle v0.3.0-oracle.1
+name: Release
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main, '[0-9]*.x']
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # Hanya push yang lulus Tests, bukan pull request.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Cek branch
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+        run: |
+          if [ "$BRANCH" != "main" ] && ! printf '%s' "$BRANCH" | grep -qE '^[0-9]+\.[0-9]+\.x$'; then
+            echo "::error::Rilis hanya dari main atau branch versi seperti 0.3.x (run ini di $BRANCH)."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - id: version
+        name: Tentukan tag berikutnya
+        run: .github/scripts/oracle-version.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Terbitkan tag dan rilis
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          notes=$(.github/scripts/oracle-release-notes.sh "$PREVIOUS")
+          gh release create "$TAG" --target "$SHA" \
+            --title "Laravel Go Oracle $TAG" \
+            --notes "Dibangun dari $SHA"$'\n\n'"$notes"
