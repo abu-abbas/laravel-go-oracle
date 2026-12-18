@@ -41,13 +41,30 @@ Setiap koneksi baru menjalankan `alter session` untuk `time_zone`, `nls_date_for
 - Pemetaan error ORA ke `db.Failure` (unique, foreign key, deadlock, lock timeout, nilai tidak valid, koneksi gagal/putus).
 - Akun dengan verifier 10G saja sudah diuji ke Oracle XE 18c.
 
+## Yang sudah jalan (tahap 2)
+
+- `Insert` satu baris pakai `values`; banyak baris jadi `insert into ... select ... from dual union all select ...`, karena Oracle 19c belum punya multi-row `values`. `insert all` sengaja tidak dipakai: semua barisnya dapat id identity yang sama.
+- `InsertGetID` membaca id lewat `returning "ID" into :n`. Kolom id harus bernama `id`.
+- `InsertOrIgnore` menjalankan satu blok PL/SQL yang melewati baris yang kena `dup_val_on_index` (ORA-00001) dan menghitung baris yang masuk. Error lain membatalkan seluruh blok.
+- `Upsert` dan `UpsertSet` jadi `merge into ... using (select ... from dual union all ...) "LARAVEL_SOURCE"`. `db.Excluded("kolom")` menunjuk `"LARAVEL_SOURCE"."KOLOM"`. Kolom unik yang ikut daftar update dengan nilai masuknya sendiri dibuang dari `update set`, karena Oracle menolak update kolom di klausa `on` (ORA-38104). Jumlah yang dikembalikan adalah baris yang di-insert ditambah baris yang di-update.
+- `Update`, `Delete`, `Increment`, `Decrement`, `UpdateOrInsert`, `InsertUsing` memakai grammar bawaan.
+- `InsertReturning`, `UpdateReturning`, `DeleteReturning` jalan di dalam transaksi (atau savepoint): baris di-insert satu per satu dengan `returning rowid into`, atau dikunci dulu dengan `select rowid ... for update`, lalu dibaca ulang lewat rowid. `select *` ditulis sebagai `"TABEL".*`. Urutan baris hasil update/delete mengikuti urutan baris yang dikunci.
+- `Truncate` menjalankan `truncate table` lalu mengembalikan kolom identity ke 1 (`alter table ... modify (... generated ... as identity (start with 1))`), dengan jenis generated yang sama. Truncate adalah DDL, jadi transaksi yang sedang jalan ikut ter-commit.
+- `WhereIn` dengan lebih dari 1000 nilai dipecah jadi `(kolom in (...) or kolom in (...))`, dan `WhereNotIn` jadi `(kolom not in (...) and kolom not in (...))`, supaya tidak kena ORA-01795. `db.In` di dalam `db.Raw` belum dipecah.
+- Savepoint di Oracle tidak punya `release savepoint`, jadi transaksi bersarang tidak menjalankannya.
+- Nilai `bool` disimpan sebagai `1`/`0` di kolom `NUMBER(1)` dan terbaca balik sebagai `bool`.
+
+Perilaku yang perlu diketahui:
+
+- Oracle menyimpan `''` sebagai `NULL`. Insert `''` ke kolom `not null` gagal dengan ORA-01400, dan update ke `''` menghasilkan `NULL`. Penanganan resminya di tahap 3.
+- Satu batch `Upsert` yang memuat key unik yang sama dua kali ditolak driver sebelum SQL jalan, dengan error yang menyebut nomor kedua barisnya. Tanpa cek ini Oracle memberi ORA-30926 bila barisnya sudah ada dan ORA-00001 bila belum. Key yang berisi `db.Raw` tidak dibandingkan.
+
 ## Yang belum
 
 Fitur di bawah mengembalikan error `db.ErrOracleUnsupported`, bukan SQL dialect lain:
 
-- Insert, update, dan delete lewat query builder (pakai `Exec` dulu).
 - Schema builder dan inspeksi schema (migrasi).
-- `WhereDate`/`WhereTime`/`WhereYear`/`WhereMonth`/`WhereDay`, path JSON, full-text search, shared lock.
+- `WhereDate`/`WhereTime`/`WhereYear`/`WhereMonth`/`WhereDay`, path JSON (baca maupun update), full-text search, shared lock.
 
 Paket lain yang memakai SQL MySQL/Postgres langsung (cache, queue, migrator lock) belum disesuaikan.
 
