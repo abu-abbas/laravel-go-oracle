@@ -66,9 +66,9 @@ const (
 	SQLite
 	// Oracle is the Oracle Database dialect, from 19c on. The query builder
 	// quotes identifiers in uppercase, as Oracle stores unquoted names, and
-	// numbers placeholders :1, :2. Schema building, writes through the query
-	// builder, JSON, vector, and full-text search aren't supported yet and
-	// return [ErrOracleUnsupported].
+	// numbers placeholders :1, :2. Schema building, JSON, vector, and
+	// full-text search aren't supported yet and return
+	// [ErrOracleUnsupported].
 	Oracle
 )
 

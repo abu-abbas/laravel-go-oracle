@@ -17,10 +17,11 @@
 // query builder quotes identifiers in uppercase, and the driver names the
 // columns of a result in lowercase when Oracle folded them, as ID for id.
 //
-// This is the first stage of the driver: it connects, runs SQL, and reads
-// rows with the query builder. The schema builder, writes through the query
-// builder, JSON, vector, and full-text search return
-// [db.ErrOracleUnsupported] until later stages compile them for Oracle.
+// The query builder reads and writes rows: an upsert is a merge, an insert
+// that returns an id or rows reads them back through returning ... into, and
+// an in list of more than 1000 values is split. The schema builder, JSON,
+// vector, and full-text search return [db.ErrOracleUnsupported] until later
+// stages compile them for Oracle.
 package oracle
 
 import (
