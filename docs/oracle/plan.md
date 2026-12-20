@@ -2,8 +2,8 @@
 
 | Tahap | Isi | Status |
 | --- | --- | --- |
-| 1 | Konstanta `db.Oracle`, paket `db/oracle` (go-ora, NLS, zona UTC), error ORA, rebind `:1`, quoting, limit/offset, fitur yang belum ada gagal dengan jelas, uji Oracle Free | PR ini |
-| 2 | Grammar tulis: insert, update, delete, `returning ... into` untuk id, upsert lewat `merge`, `In` lebih dari 1000 nilai dipecah | Berikutnya |
+| 1 | Konstanta `db.Oracle`, paket `db/oracle` (go-ora, NLS, zona UTC), error ORA, rebind `:1`, quoting, limit/offset, fitur yang belum ada gagal dengan jelas, uji Oracle Free | Selesai |
+| 2 | Grammar tulis: insert, update, delete, `returning ... into` untuk id, upsert lewat `merge`, `In` lebih dari 1000 nilai dipecah | PR ini |
 | 3 | Grammar baca sisanya: `WhereDate` dan kawan-kawan (`trunc`, `extract`), union, exists, `''` sama dengan `NULL`, bool sebagai `NUMBER(1)` | |
 | 4 | Schema builder dan inspeksi: `IDENTITY`, nama sampai 128 karakter, index, foreign key, `HasTable`/`HasColumn` lewat `user_tables`/`user_tab_columns`, migrator lock | |
 | 5 | Paket lain yang memakai SQL langsung: cache database, queue database, session database, `laraveltest` | |

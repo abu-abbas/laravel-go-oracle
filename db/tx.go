@@ -293,7 +293,11 @@ func (d *DB) Commit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d.tx.depth > 1 {
+	if d.tx.depth > 1 && d.dialect == Oracle {
+		// Oracle has no release savepoint: its savepoints end with the
+		// transaction.
+		release()
+	} else if d.tx.depth > 1 {
 		_, err = d.execHeld(ctx, release, "release savepoint "+d.savepoint())
 		if err != nil {
 			return errors.Join(err, d.Rollback(ctx))
@@ -337,7 +341,7 @@ func (d *DB) Rollback(ctx context.Context) error {
 			return err
 		}
 		_, err = d.execHeld(rollbackCtx, func() {}, "rollback to savepoint "+d.savepoint())
-		if err == nil {
+		if err == nil && d.dialect != Oracle {
 			_, err = d.execHeld(rollbackCtx, func() {}, "release savepoint "+d.savepoint())
 		}
 		release()

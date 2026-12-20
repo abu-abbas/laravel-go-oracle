@@ -99,7 +99,6 @@ func TestUnsupportedFeaturesSayWhy(t *testing.T) {
 	ctx := context.Background()
 
 	checks := map[string]error{
-		"insert":       db.Table("users").On(conn).Insert(ctx, db.Values{"name": "Taylor"}),
 		"schema":       conn.Schema().Create(ctx, "users", func(table *db.Blueprint) { table.ID() }),
 		"shared lock":  toSQLError(db.Table("users").On(conn).SharedLock()),
 		"json path":    toSQLError(db.Table("users").On(conn).WhereEq("options->theme", "dark")),
@@ -107,9 +106,7 @@ func TestUnsupportedFeaturesSayWhy(t *testing.T) {
 		"json length":  toSQLError(db.Table("users").On(conn).WhereJSONLength("options->langs", ">", 1)),
 		"json has key": toSQLError(db.Table("users").On(conn).WhereJSONContainsKey("options->theme")),
 	}
-	_, err := db.Table("users").On(conn).WhereEq("id", 1).Delete(ctx)
-	checks["delete"] = err
-	_, err = conn.Schema().HasTable(ctx, "users")
+	_, err := conn.Schema().HasTable(ctx, "users")
 	checks["has table"] = err
 
 	for name, err := range checks {

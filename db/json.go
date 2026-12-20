@@ -387,6 +387,9 @@ func (q *Query) WhereJSONLength(column, operator string, length int) *Query {
 // jsonAssignment returns the SQL that sets the keys of one JSON column, as
 // in column = json_set(column, path, value), and the values it binds.
 func (d Dialect) jsonAssignment(column string, writes []jsonWrite) (string, []any, error) {
+	if d == Oracle {
+		return "", nil, oracleUnsupported("updating a JSON path in " + column)
+	}
 	var args []any
 	var sb strings.Builder
 	switch d {

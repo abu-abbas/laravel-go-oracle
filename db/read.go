@@ -442,6 +442,16 @@ func writeConditions(sb *strings.Builder, args []any, conn *DB, conditions []con
 			args = append(args, expr.Args...)
 			continue
 		}
+		if d == Oracle && c.kind == condIn && len(c.values) > oracleInLimit {
+			left, bind, err := d.compared(c.column, c.values...)
+			if err != nil {
+				return nil, err
+			}
+			if args, err = writeOracleIn(sb, args, conn, left, c.op, c.values, bind); err != nil {
+				return nil, err
+			}
+			continue
+		}
 
 		bind := func(value any) any { return value }
 		if strings.Contains(c.column, "->") {

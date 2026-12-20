@@ -33,13 +33,16 @@ func (q *Query) InsertOrIgnore(ctx context.Context, rows ...Values) (int64, erro
 		return q.insert(ctx, "insert ignore into", "", rows)
 	case SQLite:
 		return q.insert(ctx, "insert or ignore into", "", rows)
+	case Oracle:
+		return q.oracleInsertOrIgnore(ctx, conn, rows)
 	}
 
 	return q.insert(ctx, "insert into", " on conflict do nothing", rows)
 }
 
 // InsertGetID inserts a single row and returns its generated integer id. On
-// MySQL and MariaDB, id must be the table's auto-increment column.
+// MySQL and MariaDB, id must be the table's auto-increment column; on Oracle,
+// it's the id column that returning ... into reads.
 func (q *Query) InsertGetID(ctx context.Context, values Values) (int64, error) {
 	conn := q.conn(ctx)
 	sql, args, err := q.insertSQL(conn, "insert into", []Values{values})
@@ -47,6 +50,9 @@ func (q *Query) InsertGetID(ctx context.Context, values Values) (int64, error) {
 		return 0, err
 	}
 
+	if conn.dialect == Oracle {
+		return oracleInsertGetID(ctx, conn, sql, args)
+	}
 	if conn.dialect == Postgres {
 		rows, err := conn.rows(ctx, statementHold, conn.rebind(sql+" returning "+conn.quote("id")), args...)
 		if err != nil {
@@ -127,6 +133,9 @@ func (q *Query) upsert(ctx context.Context, rows []Values, unique []string, upda
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	if conn.dialect == Oracle {
+		return q.oracleUpsert(ctx, conn, rows, unique, update)
+	}
 	sql, args, err := q.insertSQL(conn, "insert into", rows)
 	if err != nil {
 		return 0, err
@@ -171,7 +180,8 @@ const mysqlUpsertAlias = "laravel_upsert"
 
 // Excluded returns an [Expr] referencing column on the incoming row inside
 // [Query.UpsertSet]'s set map. It compiles to excluded.column on PostgreSQL and
-// SQLite, the aliased incoming column on MySQL, and values(column) on MariaDB.
+// SQLite, the aliased incoming column on MySQL, values(column) on MariaDB,
+// and the merge's source column on Oracle.
 // Binding Excluded in any other query returns an error.
 func Excluded(column string) Expr {
 	return Expr{SQL: "?", Args: []any{excluded(column)}}
@@ -201,6 +211,8 @@ func (d *DB) resolveExcluded(expr Expr) (Expr, error) {
 			args[i] = Expr{SQL: d.quote(mysqlUpsertAlias + "." + string(column))}
 		case MariaDB:
 			args[i] = Expr{SQL: "values(" + d.quote(string(column)) + ")"}
+		case Oracle:
+			args[i] = Expr{SQL: d.quote(oracleSource + "." + string(column))}
 		default:
 			args[i] = Expr{SQL: d.quote("excluded." + string(column))}
 		}
@@ -250,7 +262,15 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 		}
 		d.writeQuoted(&sb, col)
 	}
-	sb.WriteString(") values ")
+	// Oracle 19c takes one row in values, so more rows are a select of
+	// each from dual.
+	open, closing, between := "(", ")", ", "
+	if d == Oracle && len(rows) > 1 {
+		open, closing, between = "select ", " from dual", " union all "
+		sb.WriteString(") ")
+	} else {
+		sb.WriteString(") values ")
+	}
 
 	args := make([]any, 0, len(rows)*len(columns))
 	for i, row := range rows {
@@ -258,9 +278,9 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 			return "", nil, fmt.Errorf("db: every inserted row needs the same columns, but row %d has %d and row 0 has %d", i, len(row), len(columns))
 		}
 		if i > 0 {
-			sb.WriteString(", ")
+			sb.WriteString(between)
 		}
-		sb.WriteByte('(')
+		sb.WriteString(open)
 		for j, column := range columns {
 			value, ok := row[column]
 			if !ok {
@@ -274,7 +294,7 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 				return "", nil, err
 			}
 		}
-		sb.WriteByte(')')
+		sb.WriteString(closing)
 	}
 
 	return sb.String(), args, nil
@@ -464,6 +484,8 @@ func (q *Query) Truncate(ctx context.Context) error {
 	switch conn.dialect {
 	case Postgres:
 		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(table)+" restart identity")
+	case Oracle:
+		err = oracleTruncate(ctx, conn, table)
 	case SQLite:
 		_, err = conn.ExecContext(ctx, "delete from "+conn.quote(table))
 		if err == nil {
@@ -515,9 +537,6 @@ func (q *Query) writable(conn *DB) error {
 	if q.err != nil {
 		return q.err
 	}
-	if conn.dialect == Oracle {
-		return oracleUnsupported("inserts, updates, and deletes through the query builder; run them with Exec")
-	}
 	if q.from != nil {
 		return fmt.Errorf("db: the query reads the subquery %s, so it can't insert, update, or delete rows", q.table)
 	}
@@ -565,8 +584,8 @@ func (q *Query) UpdateOrInsert(ctx context.Context, attributes, values Values) e
 //	post, err := db.Table("posts").InsertReturning[Post](ctx, db.Values{"title": "Hello"})
 //	posts, err := db.Table("posts").InsertReturning[[]Post](ctx, row1, row2)
 //
-// InsertReturning works on PostgreSQL, SQLite, and MariaDB. It returns an error
-// on MySQL or when rows is empty.
+// InsertReturning works on PostgreSQL, SQLite, MariaDB, and Oracle. It returns
+// an error on MySQL or when rows is empty.
 func (q *Query) InsertReturning[T any](ctx context.Context, rows ...Values) (T, error) {
 	value := zeroReturning[T]()
 	err := q.InsertReturningInto(ctx, &value, rows...)
@@ -581,6 +600,9 @@ func (q *Query) InsertReturningInto(ctx context.Context, dst any, rows ...Values
 	if len(rows) == 0 {
 		return errors.New("db: InsertReturning needs at least one row")
 	}
+	if conn.dialect == Oracle {
+		return q.oracleInsertReturning(ctx, conn, rows, dst)
+	}
 	sql, args, err := q.insertSQL(conn, "insert into", rows)
 	if err != nil {
 		return err
@@ -592,8 +614,8 @@ func (q *Query) InsertReturningInto(ctx context.Context, dst any, rows ...Values
 // UpdateReturning updates matching rows like [Query.Update] and returns the
 // updated rows scanned as T, following the same scanning rules as
 // [Query.InsertReturning]. When T is a struct or scalar and no row matches,
-// UpdateReturning returns a [*NotFoundError]. It works on PostgreSQL and
-// SQLite, and returns an error on MySQL, MariaDB, or when values is empty:
+// UpdateReturning returns a [*NotFoundError]. It works on PostgreSQL, SQLite,
+// and Oracle, and returns an error on MySQL, MariaDB, or when values is empty:
 //
 //	post, err := db.Table("posts").WhereEq("id", id).UpdateReturning[Post](ctx, db.Values{"votes": 10})
 func (q *Query) UpdateReturning[T any](ctx context.Context, values Values) (T, error) {
@@ -611,6 +633,9 @@ func (q *Query) UpdateReturningInto(ctx context.Context, dst any, values Values)
 	values, _ = resolveValues(values)
 	if len(values) == 0 {
 		return errors.New("db: UpdateReturning needs at least one column to update")
+	}
+	if conn.dialect == Oracle {
+		return q.oracleUpdateReturning(ctx, conn, values, dst)
 	}
 	sql, args, err := q.updateSQL(conn, values)
 	if err != nil {
@@ -683,8 +708,8 @@ func resolveRows(rows []Values) []Values {
 // DeleteReturning deletes matching rows and returns the deleted rows scanned
 // as T, following the same scanning rules as [Query.InsertReturning]. When T
 // is a struct or scalar and no row matches, DeleteReturning returns a
-// [*NotFoundError]. It works on PostgreSQL, SQLite, and MariaDB, and returns
-// an error on MySQL:
+// [*NotFoundError]. It works on PostgreSQL, SQLite, MariaDB, and Oracle, and
+// returns an error on MySQL:
 //
 //	deleted, err := db.Table("posts").WhereLt("votes", 0).DeleteReturning[[]Post](ctx)
 func (q *Query) DeleteReturning[T any](ctx context.Context) (T, error) {
@@ -698,6 +723,9 @@ func (q *Query) DeleteReturning[T any](ctx context.Context) (T, error) {
 // dst, following the same scanning rules as [Query.DeleteReturning].
 func (q *Query) DeleteReturningInto(ctx context.Context, dst any) error {
 	conn := q.conn(ctx)
+	if conn.dialect == Oracle {
+		return q.oracleDeleteReturning(ctx, conn, dst)
+	}
 	sql, args, err := q.writeSQL(conn, "delete from "+conn.quote(q.table), nil)
 	if err != nil {
 		return err
@@ -770,6 +798,8 @@ func databaseName(d Dialect) string {
 		return "MariaDB"
 	case SQLite:
 		return "SQLite"
+	case Oracle:
+		return "Oracle"
 	}
 
 	return ""
